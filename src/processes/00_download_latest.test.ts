@@ -444,6 +444,58 @@ await test('取り直してもフィードが欠けたままならエラーに�
   assert.equal(manifestExists(), false);
 });
 
+const PARCEL_131016 = 'mt_parcel/city/mt_parcel_city131016.csv.zip';
+const PARCEL_POS_131016 = 'mt_parcel_pos/city/mt_parcel_pos_city131016.csv.zip';
+const incompleteDir = () => path.join(getCacheDir(), 'feed', 'incomplete');
+
+await test('欠けたフィードしか得られなくても、欠けた所が違えば合わせて全件をそろえる', async () => {
+  createTempCacheDir('dl00_feed_merge');
+  const feed = loadFeed();
+  await withMockAgent(async (agent) => {
+    mockFeed(agent, brokenFeed(feed, PARCEL_131016));
+    mockFeed(agent, brokenFeed(feed, PARCEL_POS_131016));
+    mockZips(agent, feed, PATHS_131016);
+    const logs = await runMain(['131016']);
+    agent.assertNoPendingInterceptors();
+    assert.ok(logs.some((l) => /2 回分のフィードを合わせて/.test(l)), logs.join('\n'));
+  });
+  assert.deepEqual(readManifest().files.map((f) => f.path).sort(), [...PATHS_131016].sort());
+  // そろったら、欠けたフィードは残さない
+  assert.equal(fs.existsSync(incompleteDir()), false);
+});
+
+await test('前回の実行で得た欠けたフィードも、合わせるのに使う', async () => {
+  createTempCacheDir('dl00_feed_merge_prev');
+  const feed = loadFeed();
+  await withMockAgent(async (agent) => {
+    for (let i = 0; i < feedRetry.attempts; i++) mockFeed(agent, brokenFeed(feed, PARCEL_131016));
+    await assert.rejects(runMain(['131016']), /identifier が重複/);
+    mockFeed(agent, brokenFeed(feed, PARCEL_POS_131016));
+    mockZips(agent, feed, PATHS_131016);
+    await runMain(['131016']);
+    agent.assertNoPendingInterceptors();
+  });
+  assert.equal(readManifest().files.length, PATHS_131016.length);
+});
+
+await test('古い欠けたフィードや壊れたファイルは使わずに消す', async () => {
+  createTempCacheDir('dl00_feed_merge_old');
+  const feed = loadFeed();
+  fs.mkdirSync(incompleteDir(), { recursive: true });
+  const old = path.join(incompleteDir(), `${Date.now() - feedRetry.reuseMs - 1000}.json`);
+  const truncated = path.join(incompleteDir(), `${Date.now() - 1000}.json`);
+  fs.writeFileSync(old, JSON.stringify(brokenFeed(feed, PARCEL_POS_131016)));
+  fs.writeFileSync(truncated, '{"dataset": [');
+  await withMockAgent(async (agent) => {
+    for (let i = 0; i < feedRetry.attempts; i++) mockFeed(agent, brokenFeed(feed, PARCEL_131016));
+    await assert.rejects(runMain(['131016']), /identifier が重複/);
+    agent.assertNoPendingInterceptors();
+  });
+  assert.equal(fs.existsSync(old), false);
+  assert.equal(fs.existsSync(truncated), false);
+  assert.equal(manifestExists(), false);
+});
+
 await test('必要な zip の URL が https でなければエラーになる', async () => {
   createTempCacheDir('dl00_scheme');
   const feed = loadFeed();
