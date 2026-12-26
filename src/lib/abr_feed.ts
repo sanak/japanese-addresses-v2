@@ -27,6 +27,9 @@ const parseLastModified = (description: unknown): string | undefined => {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 };
 
+/** 重複があり、別の dataset が欠けているとみられるフィード */
+export class IncompleteFeedError extends Error {}
+
 /**
  * 配信側のページングが崩れると、HTTP 200 で dataset の件数も変わらないまま、
  * 一部の dataset が別の dataset の重複に置き換わる。重複を見落とすと、消えた
@@ -44,8 +47,35 @@ const assertUniqueIdentifiers = (datasets: RawDataset[]): void => {
   }
   if (duplicates.size > 0) {
     const examples = [...duplicates].slice(0, 3).join(', ');
-    throw new Error(`フィードの dataset の identifier が重複しています (${duplicates.size} 件。例: ${examples})。フィードが欠けている可能性があります`);
+    throw new IncompleteFeedError(`フィードの dataset の identifier が重複しています (${duplicates.size} 件。例: ${examples})。フィードが欠けている可能性があります`);
   }
+};
+
+/**
+ * 欠けたフィードを新しい順に受け取り、足りない dataset を古い回から補う。
+ * 重複が欠けた dataset と置き換わっても総件数は変わらないので、重複を除いた件数が
+ * 最新の回の総件数とちょうど同じになれば、そろったとみなす。
+ * 総件数が違う回は、カタログが更新される前のものとみて混ぜない。補って総件数を超えたときも、
+ * 取得の間に dataset が入れ替わっているので使わない。そろわなければ undefined を返す。
+ */
+export const mergeIncompleteFeeds = (feeds: unknown[]): { dataset: unknown[] } | undefined => {
+  const datasetsOf = (feed: unknown) => (feed as { dataset: RawDataset[] }).dataset;
+  if (feeds.length === 0) return undefined;
+
+  const total = datasetsOf(feeds[0]).length;
+  const merged = new Map<unknown, RawDataset>();
+  for (const feed of feeds) {
+    const datasets = datasetsOf(feed);
+    if (datasets.length !== total) continue;
+    for (const dataset of datasets) {
+      // identifier がないものは回をまたいで照合できないので、別々のものとして数える
+      const key = typeof dataset?.identifier === 'string' ? dataset.identifier : dataset;
+      if (!merged.has(key)) merged.set(key, dataset);
+    }
+    if (merged.size === total) return { dataset: [...merged.values()] };
+    if (merged.size > total) return undefined;
+  }
+  return undefined;
 };
 
 /**

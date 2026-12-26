@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ABR_SOURCES, getAbrSource, matchSourcePath, sourcePath, type AbrSource, type AbrSourceKey } from '../lib/abr_sources.js';
-import { FEED_URL, parseFeed, type FeedEntry } from '../lib/abr_feed.js';
+import { FEED_URL, IncompleteFeedError, mergeIncompleteFeeds, parseFeed, type FeedEntry } from '../lib/abr_feed.js';
 import { cachedFilePath, downloadToCache, getCacheDir, isCacheFresh, type DownloadOptions } from '../lib/abr_cache.js';
 import { extractCSVRecords } from '../lib/abr_reader.js';
 import { findMissingCityZips, type CityMasterRow } from '../lib/expected_city_zips.js';
@@ -16,8 +16,10 @@ const CONCURRENCY = 8;
 const USER_AGENT = 'curl/8.7.1';
 
 // フィードの取り直し。配信側が HTTP 200 のまま欠けたり途中で切れたりした本文を返すことがある
-// (fetchWithRetry はステータスしか見ないので、本文の検査はここで行う)。テストから間隔を変える
-export const feedRetry = { attempts: 3, delayMs: 5000 };
+// (fetchWithRetry はステータスしか見ないので、本文の検査はここで行う)。
+// 同じ欠け方が数十秒から数分続くことがあるので、間隔を長めに取る。
+// reuseMs は、前回までの実行で得た欠けたフィードを合わせるのに使う期限。テストから間隔を変える
+export const feedRetry = { attempts: 5, delayMs: 15_000, reuseMs: 60 * 60 * 1000 };
 
 const PREF_CODES = Array.from({ length: 47 }, (_, i) => String(i + 1).padStart(2, '0'));
 
@@ -147,7 +149,36 @@ async function runPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise
   return results;
 }
 
+const incompleteFeedDir = () => path.join(getCacheDir(), 'feed', 'incomplete');
+
+// 前回までの実行で得た欠けたフィードを、新しい順に返す。期限切れのものと読めないものは消す
+async function loadIncompleteFeeds(): Promise<unknown[]> {
+  const dir = incompleteFeedDir();
+  if (!fs.existsSync(dir)) return [];
+  // ファイル名は取得した時刻(ミリ秒)
+  const fetchedMs = (name: string) => Number(path.basename(name, '.json'));
+  const names = (await fs.promises.readdir(dir)).filter((name) => /^\d+\.json$/.test(name));
+  const feeds: unknown[] = [];
+  for (const name of names.sort((a, b) => fetchedMs(b) - fetchedMs(a))) {
+    const file = path.join(dir, name);
+    try {
+      if (Date.now() - fetchedMs(name) > feedRetry.reuseMs) throw new Error('期限切れ');
+      feeds.push(JSON.parse(await fs.promises.readFile(file, 'utf8')));
+    } catch {
+      await fs.promises.rm(file, { force: true });
+    }
+  }
+  return feeds;
+}
+
+async function saveIncompleteFeed(text: string, fetchedAt: string): Promise<void> {
+  await fs.promises.mkdir(incompleteFeedDir(), { recursive: true });
+  await fs.promises.writeFile(path.join(incompleteFeedDir(), `${Date.parse(fetchedAt)}.json`), text);
+}
+
 async function fetchFeed(): Promise<{ feed: Map<string, FeedEntry>; fetchedAt: string }> {
+  // 欠けたフィード(新しい順)。欠ける所は回によって違うので、合わせれば全件がそろうことがある
+  const incomplete = await loadIncompleteFeeds();
   for (let attempt = 1; ; attempt++) {
     const res = await fetchWithRetry(FEED_URL, { headers: { 'User-Agent': USER_AGENT } });
     if (!res.ok) {
@@ -161,7 +192,9 @@ async function fetchFeed(): Promise<{ feed: Map<string, FeedEntry>; fetchedAt: s
     await fs.promises.mkdir(path.dirname(feedPath), { recursive: true });
     await fs.promises.writeFile(feedPath, text);
     try {
-      return { feed: parseFeed(JSON.parse(text)), fetchedAt };
+      const feed = await parseOrMerge(text, fetchedAt, incomplete);
+      await fs.promises.rm(incompleteFeedDir(), { recursive: true, force: true });
+      return { feed, fetchedAt };
     } catch (err) {
       const reason = err instanceof SyntaxError ? `JSON として読めません (${err.message})` : (err as Error).message;
       if (attempt >= feedRetry.attempts) {
@@ -170,6 +203,23 @@ async function fetchFeed(): Promise<{ feed: Map<string, FeedEntry>; fetchedAt: s
       console.warn(`フィードが正しくないため、取り直します (${attempt}/${feedRetry.attempts} 回目): ${reason}`);
       await new Promise((r) => setTimeout(r, feedRetry.delayMs * attempt));
     }
+  }
+}
+
+// フィードを読む。欠けていれば incomplete の先頭に加え、それまでの回と合わせて全件がそろえばそれを使う
+async function parseOrMerge(text: string, fetchedAt: string, incomplete: unknown[]): Promise<Map<string, FeedEntry>> {
+  const json: unknown = JSON.parse(text);
+  try {
+    return parseFeed(json);
+  } catch (err) {
+    if (!(err instanceof IncompleteFeedError)) throw err;
+    incomplete.unshift(json);
+    await saveIncompleteFeed(text, fetchedAt);
+    const merged = mergeIncompleteFeeds(incomplete);
+    if (!merged) throw err;
+    const feed = parseFeed(merged);
+    console.warn(`欠けたフィードしか得られなかったため、${incomplete.length} 回分のフィードを合わせて全 ${merged.dataset.length} 件をそろえました`);
+    return feed;
   }
 }
 
