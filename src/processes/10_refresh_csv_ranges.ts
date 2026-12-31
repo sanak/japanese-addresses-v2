@@ -65,7 +65,10 @@ export async function getRangesFromCSV(path: string): Promise<undefined | CsvRan
       }
       const [machiaza_id, name, start, length] = line;
       if (line.length !== 4 || !/^\d{7}$/.test(machiaza_id)) {
-        throw new Error(`${path} の見出しに町字IDがありません(旧形式の .txt の可能性があります)。run:03 と run:04 をやり直してください`);
+        throw new Error(
+          `${path} の見出しに町字IDがありません(旧形式の .txt の可能性があります)。run:03 と run:04 をやり直してください。`
+          + 'やり直しても同じなら、前のビルドの .txt が残っているので削除してください',
+        );
       }
       if (seenIds.has(machiaza_id)) {
         throw new Error(`${path} の見出しで町字ID ${machiaza_id} が重複しています`);

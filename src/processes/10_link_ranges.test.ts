@@ -39,6 +39,14 @@ await test.describe('linkRanges', async () => {
       /9999999\(無い町\).*run:02/s,
     );
   });
+
+  // 03・04 は、今回出力しなかった市区町村の .txt を消さない。やり直しても直らないときの対処も示す
+  await test('町字の JSON に無い町字IDのエラーは、どの .txt かと、残った .txt の削除を案内する', () => {
+    assert.throws(
+      () => linkRanges([], '住居表示', [{ machiaza_id: '9999999', name: '無い町', offset: 50000, length: 10 }]),
+      /-住居表示\.txt.*run:02.*削除/s,
+    );
+  });
 });
 
 await test.describe('fillPointsOfSplitNames', async () => {

@@ -30,7 +30,10 @@ export function linkRanges(data: SingleMachiAza[], kind: '地番' | '住居表�
   for (const { machiaza_id, name, offset, length } of rows) {
     const ma = byId.get(machiaza_id);
     if (!ma) {
-      throw new Error(`町字ID ${machiaza_id}(${name})が町字の JSON にありません。run:02 からやり直してください`);
+      throw new Error(
+        `-${kind}.txt の町字ID ${machiaza_id}(${name})が町字の JSON にありません。run:02 からやり直してください。`
+        + 'やり直しても同じなら、前のビルドの .txt が残っているので削除してください',
+      );
     }
     ma.csv_ranges = ma.csv_ranges || {};
     ma.csv_ranges[kind] = { start: offset, length };

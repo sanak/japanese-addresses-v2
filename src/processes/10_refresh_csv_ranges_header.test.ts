@@ -37,7 +37,7 @@ await test.describe('getRangesFromCSV', async () => {
   // 黙って読むと、範囲がすべて欠けたまま処理が終わってしまう
   await test('町字IDの無い旧形式はエラーにする', async () => {
     const file = await write('旧形式の市-地番.txt', '玉屋町,50000,10\n=END=\n');
-    await assert.rejects(getRangesFromCSV(file), /旧形式の市-地番\.txt の見出しに町字IDがありません.*run:03.*run:04/s);
+    await assert.rejects(getRangesFromCSV(file), /旧形式の市-地番\.txt の見出しに町字IDがありません.*run:03.*run:04.*削除/s);
   });
 
   await test('町字IDが 7 桁でなければエラーにする', async () => {
