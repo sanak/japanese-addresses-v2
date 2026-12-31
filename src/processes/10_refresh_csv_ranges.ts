@@ -4,7 +4,6 @@ import path from 'node:path';
 import { parse as csvParse } from 'csv-parse';
 
 import { cityName, MachiAzaApi, machiAzaName, PrefectureApi, prefectureName, SingleCity, SingleMachiAza, SinglePrefecture } from '../data.js';
-import { HeaderRow } from '../address_data.js';
 import { makeMeta, readBuildMeta } from '../lib/build_meta.js';
 import { loadManifest, type ManifestFile } from '../lib/manifest.js';
 import { runInWorkerPool } from '../lib/worker_pool.js';
@@ -42,18 +41,37 @@ function readUntilHeaderEnd(path: string): Promise<Buffer> {
   });
 }
 
-export async function getRangesFromCSV(path: string): Promise<undefined | HeaderRow[]> {
+// .txt の見出しの 1 行。offset と length は、その町字のブロックのバイト範囲
+export type CsvRangeRow = {
+  machiaza_id: string;
+  name: string;
+  offset: number;
+  length: number;
+};
+
+// .txt の見出しを読む。ファイルが無ければ undefined。
+// 町字IDの無い旧形式を黙って読むと範囲がすべて欠けるので、エラーにする
+export async function getRangesFromCSV(path: string): Promise<undefined | CsvRangeRow[]> {
   try {
     const headerData = await readUntilHeaderEnd(path);
     const headerStream = csvParse(headerData);
-    const rows: HeaderRow[] = [];
+    const rows: CsvRangeRow[] = [];
+    const seenIds = new Set<string>();
     for await (const line_ of headerStream) {
-      const line = line_ as [string, string, string];
+      const line = line_ as string[];
       if (line[0] === '=END=') {
         break;
       }
-      const [name, start, length] = line;
+      const [machiaza_id, name, start, length] = line;
+      if (line.length !== 4 || !/^\d{7}$/.test(machiaza_id)) {
+        throw new Error(`${path} の見出しに町字IDがありません(旧形式の .txt の可能性があります)。run:03 と run:04 をやり直してください`);
+      }
+      if (seenIds.has(machiaza_id)) {
+        throw new Error(`${path} の見出しで町字ID ${machiaza_id} が重複しています`);
+      }
+      seenIds.add(machiaza_id);
       rows.push({
+        machiaza_id,
         name,
         offset: parseInt(start),
         length: parseInt(length),
