@@ -47,6 +47,27 @@ await test.describe('getRangesFromCSV', async () => {
 
   await test('同じ町字IDが 2 回出てきたらエラーにする', async () => {
     const file = await write('重複-地番.txt', '0307000,玉屋町,50000,10\n0307000,玉屋町,50010,20\n=END=\n');
-    await assert.rejects(getRangesFromCSV(file), /重複-地番\.txt .*0307000.*重複/s);
+    await assert.rejects(getRangesFromCSV(file), /重複-地番\.txt .*0307000.*重複.*地番マスター/s);
+  });
+
+  // ファイルは 64 KiB ずつ読むので、=END= が 2 回の読み取りに分かれることがある
+  await test('=END= が読み取りの区切りをまたいでも、見出しをすべて読む', async () => {
+    const CHUNK = 64 * 1024;
+    const row = (i: number, name: string) => `${String(i).padStart(7, '0')},${name},50000,10\n`;
+    for (let headerLength = CHUNK - 7; headerLength <= CHUNK + 1; headerLength++) {
+      const rows: string[] = [];
+      let length = 0;
+      while (length < headerLength - 200) {
+        rows.push(row(rows.length, 'a'));
+        length += rows.at(-1)!.length;
+      }
+      // 最後の行の名前の長さで、見出しをちょうど headerLength バイトにする
+      rows.push(row(rows.length, 'b'.repeat(headerLength - length - row(0, '').length)));
+      const header = rows.join('');
+      assert.strictEqual(Buffer.byteLength(header), headerLength);
+      const file = await write('境界-地番.txt', `${header}=END=\n${' '.repeat(100)}0000000,地番,a\nprc_num1,prc_num2,prc_num3,lng,lat\n`);
+      const ranges = await getRangesFromCSV(file);
+      assert.strictEqual(ranges?.length, rows.length, `見出しが ${headerLength} バイトのとき`);
+    }
   });
 });

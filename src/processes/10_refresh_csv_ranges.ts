@@ -16,7 +16,7 @@ function readUntilHeaderEnd(path: string): Promise<Buffer> {
   const HEADER_END = Buffer.from('=END=\n', 'utf8');
   return new Promise((resolve, reject) => {
     const readStream = fs.createReadStream(path);
-    const chunks: Buffer[] = [];
+    let header: Buffer = Buffer.alloc(0);
     let foundEnd = false;
     readStream.on('data', (data) => {
       if (foundEnd) {
@@ -24,17 +24,18 @@ function readUntilHeaderEnd(path: string): Promise<Buffer> {
       }
       // encoding を指定していないので、チャンクは常に Buffer で来る
       const chunk = data as Buffer;
-      const headerEndPos = chunk.indexOf(HEADER_END);
+      // =END= が前のチャンクとの境目をまたぐことがあるので、前のチャンクの末尾から探す
+      const searchFrom = Math.max(0, header.length - (HEADER_END.length - 1));
+      header = Buffer.concat([header, chunk]);
+      const headerEndPos = header.indexOf(HEADER_END, searchFrom);
       if (headerEndPos !== -1) {
         foundEnd = true;
         readStream.close();
-        chunks.push(chunk.subarray(0, headerEndPos));
-      } else {
-        chunks.push(chunk);
+        header = header.subarray(0, headerEndPos);
       }
     });
     readStream.on('close', () => {
-      resolve(Buffer.concat(chunks));
+      resolve(header);
     });
     readStream.on('error', (err) => {
       reject(err);
@@ -71,7 +72,10 @@ export async function getRangesFromCSV(path: string): Promise<undefined | CsvRan
         );
       }
       if (seenIds.has(machiaza_id)) {
-        throw new Error(`${path} の見出しで町字ID ${machiaza_id} が重複しています`);
+        throw new Error(
+          `${path} の見出しで町字ID ${machiaza_id} が重複しています。`
+          + '元データ(地番マスター、街区マスター、住居マスター)で、同じ町字の行が離れて並んでいる可能性があります',
+        );
       }
       seenIds.add(machiaza_id);
       rows.push({
