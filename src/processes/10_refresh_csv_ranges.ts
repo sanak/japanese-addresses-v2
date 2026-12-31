@@ -3,13 +3,14 @@ import path from 'node:path';
 
 import { parse as csvParse } from 'csv-parse';
 
-import { cityName, MachiAzaApi, machiAzaName, PrefectureApi, prefectureName, SingleCity, SingleMachiAza, SinglePrefecture } from '../data.js';
+import { cityName, MachiAzaApi, PrefectureApi, prefectureName, SingleCity, SinglePrefecture } from '../data.js';
 import { makeMeta, readBuildMeta } from '../lib/build_meta.js';
 import { loadManifest, type ManifestFile } from '../lib/manifest.js';
 import { runInWorkerPool } from '../lib/worker_pool.js';
-import { stdoutProgressOutput, TaskProgress } from '../lib/progress.js';
+import { emptyWorkerLog, stdoutProgressOutput, TaskProgress, type WorkerLog } from '../lib/progress.js';
 import { lgCodeMatch, loadSettings, type ParsedSettings } from '../lib/settings.js';
 import { computeSourceVersion, selectCitySourceFiles } from '../lib/source_version.js';
+import { fillPointsOfSplitNames, linkRanges, namesWithMultipleData, sortSameNameTowns } from './10_link_ranges.js';
 
 function readUntilHeaderEnd(path: string): Promise<Buffer> {
   const HEADER_END = Buffer.from('=END=\n', 'utf8');
@@ -86,18 +87,6 @@ export async function getRangesFromCSV(path: string): Promise<undefined | CsvRan
   }
 }
 
-// 町字を名前で引く。同じ名前の町字が複数あれば最初のものを使う(以前の find と同じ)
-export function indexMachiAzaByName(data: SingleMachiAza[]): Map<string, SingleMachiAza> {
-  const index = new Map<string, SingleMachiAza>();
-  for (const ma of data) {
-    const name = machiAzaName(ma);
-    if (!index.has(name)) {
-      index.set(name, ma);
-    }
-  }
-  return index;
-}
-
 export type RefreshPrefTask = {
   pref: SinglePrefecture;
   apiDir: string;
@@ -105,8 +94,11 @@ export type RefreshPrefTask = {
   manifestFiles: ManifestFile[];
 };
 
-// 市区町村 1 つ分の JSON に、-地番.txt と -住居表示.txt の CSV レンジと meta を書き込む
-async function refreshCity(pref: SinglePrefecture, city: SingleCity, task: RefreshPrefTask, settings: ParsedSettings): Promise<void> {
+// 市区町村 1 つ分の JSON に、-地番.txt と -住居表示.txt の CSV レンジと meta を書き込む。
+// 同名の町字は、位置を補い、データのある行を先頭にする(10_link_ranges.ts)
+async function refreshCity(
+  pref: SinglePrefecture, city: SingleCity, task: RefreshPrefTask, settings: ParsedSettings, log: WorkerLog,
+): Promise<void> {
   const { apiDir, buildMeta } = task;
   const manifest = { files: task.manifestFiles };
   const lgCode = city.code;
@@ -143,32 +135,31 @@ async function refreshCity(pref: SinglePrefecture, city: SingleCity, task: Refre
   for (const ma of maData.data) {
     ma.csv_ranges = undefined;
   }
-  const machiAzaByName = indexMachiAzaByName(maData.data);
-  for (const headerRow of chibanHeader || []) {
-    const ma = machiAzaByName.get(headerRow.name);
-    if (ma) {
-      ma.csv_ranges = ma.csv_ranges || {};
-      ma.csv_ranges['地番'] = { start: headerRow.offset, length: headerRow.length };
-    }
+  const cityLabel = `${prefectureName(pref)}${cityName(city)}`;
+  try {
+    linkRanges(maData.data, '地番', chibanHeader || []);
+    linkRanges(maData.data, '住居表示', rsdtHeader || []);
+  } catch (err) {
+    throw new Error(`${cityLabel}: ${(err as Error).message}`, { cause: err });
   }
-  for (const headerRow of rsdtHeader || []) {
-    const ma = machiAzaByName.get(headerRow.name);
-    if (ma) {
-      ma.csv_ranges = ma.csv_ranges || {};
-      ma.csv_ranges['住居表示'] = { start: headerRow.offset, length: headerRow.length };
-    }
+  fillPointsOfSplitNames(maData.data);
+  sortSameNameTowns(maData.data);
+  const names = namesWithMultipleData(maData.data);
+  if (names.length > 0) {
+    log.warnings.push(`${cityLabel}: 同名の町字の複数の行に地番か住居表示があります (${names.join('、')})`);
   }
 
   await fs.promises.writeFile(`${cityPrefix}.json`, JSON.stringify(maData));
-
 }
 
-// 都道府県 1 つ分の市区町村を順に処理する(ワーカーで動く)
-export async function refreshPref(task: RefreshPrefTask): Promise<void> {
+// 都道府県 1 つ分の市区町村を順に処理する(ワーカーで動く)。警告は返して、本体が出す
+export async function refreshPref(task: RefreshPrefTask): Promise<WorkerLog> {
+  const log = emptyWorkerLog();
   const settings = await loadSettings();
   for (const city of task.pref.cities) {
-    await refreshCity(task.pref, city, task, settings);
+    await refreshCity(task.pref, city, task, settings, log);
   }
+  return log;
 }
 
 async function main(argv: string[]) {
@@ -183,10 +174,15 @@ async function main(argv: string[]) {
   const progress = new TaskProgress(tasks.map((task) => task.pref.cities.length), '都道府県', stdoutProgressOutput());
   let summary: string;
   try {
-    await runInWorkerPool<RefreshPrefTask, void>(
+    await runInWorkerPool<RefreshPrefTask, WorkerLog>(
       new URL('./10_refresh_csv_ranges_worker.ts', import.meta.url),
       tasks,
-      { onSettled: (_, task) => progress.taskDone(task.pref.cities.length, prefectureName(task.pref)) },
+      {
+        onSettled: (log, task) => {
+          progress.print(log);
+          progress.taskDone(task.pref.cities.length, prefectureName(task.pref));
+        },
+      },
     );
   } finally {
     // 失敗しても進捗行を消してからエラーを出す
