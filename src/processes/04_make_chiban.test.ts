@@ -55,6 +55,18 @@ await test.describe('with filter for 465054 (鹿児島県熊毛郡屋久島町)'
     assert.equal(headers[0].name, '安房');
   });
 
+  await test('見出しの範囲の先頭に、その町字の町字IDと町字名がある', async () => {
+    const file = './out/api_kagoshima_yakushima/ja/鹿児島県/熊毛郡屋久島町-地番.txt';
+    const headers = await getRangesFromCSV(file);
+    assert(headers && headers.length > 0);
+    const txt = await fs.readFile(file);
+    for (const h of headers) {
+      const firstLine = txt.subarray(h.offset, h.offset + h.length).toString('utf8').split('\n')[0];
+      assert.match(h.machiaza_id, /^\d{7}$/);
+      assert.equal(firstLine, `地番,${h.machiaza_id},${h.name}`);
+    }
+  });
+
   // 出力に使う列と結合キーだけを読む(全列を持つ行の合成が 04 の CPU 時間の大半だったため)
   await test('streamChibanRows yields rows with only the columns 04 uses', async () => {
     const rows = streamChibanRows('465054', true);

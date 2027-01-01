@@ -9,7 +9,7 @@ import mainRsdt from './03_make_rsdt.js';
 
 import main from './11_fix_rsdt_flags.js';
 import mainRefreshRanges, { getRangesFromCSV } from './10_refresh_csv_ranges.js';
-import { machiAzaName, MachiAzaApi } from '../data.js';
+import { MachiAzaApi } from '../data.js';
 import { setupFixtureCache } from '../test_helpers/fixture_cache.js';
 
 await test.describe('with filter for 132276 (東京都羽村市)', async () => {
@@ -52,9 +52,6 @@ await test.describe('with filter for 132276 (東京都羽村市)', async () => {
 
     // 双葉町一丁目 (machiaza_id 0002001) は町字マスター・位置参照拡張の両方が
     // rsdt_addr_flg=1 で一致し、実際に -住居表示.txt にデータが存在する町字。
-    // 町字名でエントリを引き当てる検索は、同名の町字が市区町村内に複数存在
-    // するケースでは誤ったエントリに一致しうるため、回帰防止アサーションは
-    // machiaza_id を直接指定して固定する。
     const beforeFutabacho1 = beforeApi.data.find((ma) => ma.machiaza_id === '0002001');
     assert(beforeFutabacho1, '双葉町一丁目 (0002001) がフィクスチャに存在しない');
     assert.strictEqual(beforeFutabacho1.rsdt, 1, '実データを持つ町字は補正前から rsdt: 1 のはず');
@@ -64,25 +61,21 @@ await test.describe('with filter for 132276 (東京都羽村市)', async () => {
     assert(rsdtHeader, '-住居表示.txt のヘッダーが読めない');
     assert(rsdtHeader.length > 0, '住居表示データを持つ町字が1件も無い(フィクスチャのサニティチェック)');
     // 神明台一丁目が補正の前後を通じて rsdt: undefined のままである理由は、
-    // 「-住居表示.txt に同名のヘッダーが無い(=実データを持たない)」ことにある。
-    // この前提を明示しないと、下のアサーションが「曖昧名による set_1 抑制
-    // ガードの検証」に見えてしまうが、羽村市フィクスチャには同名の町字が
-    // 1件も存在しないためそのガードはここでは発火しない(ガード自体は
-    // 11_rsdt_flags.test.ts の単体テストで検証済み)。
+    // -住居表示.txt に町字IDのヘッダーが無い(=実データを持たない)ことにある。
     assert(
-      !rsdtHeader.some((h) => h.name === machiAzaName(beforeShimmeidai1)),
+      !rsdtHeader.some((h) => h.machiaza_id === beforeShimmeidai1.machiaza_id),
       '神明台一丁目が実データを持たない前提が崩れている(フィクスチャのサニティチェック)',
     );
 
     // 11_fix_rsdt_flags.ts は setTo1/removed が1件もない場合 writeFile を
-    // 呼ばない(src/processes/11_fix_rsdt_flags.ts:58-60)。このフィクスチャは
+    // 呼ばない(src/processes/11_fix_rsdt_flags.ts の fixCity)。このフィクスチャは
     // 02_make_machi_aza の修正により補正0件になったため、上のcsv_ranges
     // アサーションだけでは書き戻しパス自体が実行されない(=検証が空振りする)
     // 状態になっていた。そこで実データを持たない町字の rsdt を意図的に
     // true に書き換え、genuine な remove 補正(≒writeFileの実行)を発生させる。
-    const rsdtNameSet = new Set(rsdtHeader.map((h) => h.name));
+    const rsdtIdSet = new Set(rsdtHeader.map((h) => h.machiaza_id));
     const noRsdtDataTarget = beforeApi.data.find(
-      (ma) => ma.machiaza_id !== '0004001' && ma.machiaza_id !== '0002001' && !rsdtNameSet.has(machiAzaName(ma)),
+      (ma) => ma.machiaza_id !== '0004001' && ma.machiaza_id !== '0002001' && !rsdtIdSet.has(ma.machiaza_id),
     );
     assert(noRsdtDataTarget, '実データを持たない検証用の町字(神明台一丁目・双葉町一丁目以外)が見つからない(フィクスチャのサニティチェック)');
     const forcedTargetId = noRsdtDataTarget.machiaza_id;
@@ -143,13 +136,13 @@ await test.describe('with filter for 132276 (東京都羽村市)', async () => {
     const jsonPath = `${outDir}/ja/東京都/羽村市.json`;
     const rsdtHeader = await getRangesFromCSV(`${outDir}/ja/東京都/羽村市-住居表示.txt`);
     assert(rsdtHeader);
-    const rsdtNameSet = new Set(rsdtHeader.map((h) => h.name));
+    const rsdtIdSet = new Set(rsdtHeader.map((h) => h.machiaza_id));
 
     const api = JSON.parse(await fs.readFile(jsonPath, 'utf-8')) as MachiAzaApi;
     // 双葉町一丁目(0002001)は -住居表示.txt に実データがある
     const withData = api.data.find((ma) => ma.machiaza_id === '0002001');
-    const withoutData = api.data.find((ma) => ma.machiaza_id !== '0004001' && !rsdtNameSet.has(machiAzaName(ma)));
-    assert(withData && rsdtNameSet.has(machiAzaName(withData)), '実データのある双葉町一丁目が見つからない(サニティチェック)');
+    const withoutData = api.data.find((ma) => ma.machiaza_id !== '0004001' && !rsdtIdSet.has(ma.machiaza_id));
+    assert(withData && rsdtIdSet.has(withData.machiaza_id), '実データのある双葉町一丁目が見つからない(サニティチェック)');
     assert(withoutData, '実データを持たない町字が見つからない(サニティチェック)');
     withData.rsdt = 2;
     withoutData.rsdt = 2;
@@ -169,5 +162,38 @@ await test.describe('with filter for 132276 (東京都羽村市)', async () => {
     const clearedTown = after.data.find((ma) => ma.machiaza_id === withoutData.machiaza_id);
     assert(clearedTown, '実データが無い町字も、町字そのものは残る');
     assert.strictEqual(clearedTown.rsdt, undefined, '実データが無い 2 は消える');
+  });
+
+  await test('it corrects towns by machiaza_id even when another town has the same name', async (t) => {
+    const outDir = './out/api_hamura_same_name';
+    await fs.rm(outDir, { recursive: true, force: true });
+    await mainPrefCity(['', '', outDir]);
+    await mainMachiAza(['', '', outDir]);
+    await mainRsdt(['', '', outDir]);
+    await mainRefreshRanges(['', '', outDir]);
+
+    // 実データのある双葉町一丁目(0002001)の rsdt を消し、同じ名前で実データの無い町字に rsdt を付ける
+    const jsonPath = `${outDir}/ja/東京都/羽村市.json`;
+    const api = JSON.parse(await fs.readFile(jsonPath, 'utf-8')) as MachiAzaApi;
+    const withData = api.data.find((ma) => ma.machiaza_id === '0002001');
+    assert(withData);
+    delete withData.rsdt;
+    api.data.push({ machiaza_id: '9000001', oaza_cho: withData.oaza_cho, chome: withData.chome, koaza: withData.koaza, rsdt: 1 });
+    await fs.writeFile(jsonPath, JSON.stringify(api));
+
+    const log = t.mock.method(console, 'log', () => {});
+    try {
+      await main(['', '', outDir]);
+    } finally {
+      log.mock.restore();
+    }
+    const lines = log.mock.calls.map((c) => String(c.arguments[0]));
+    assert(lines.some((l) => l.startsWith('rsdt を補正しました (1 にした 1 町字 / 消した 1 町字 (うち 2 が 0) / ')), lines.join('\n'));
+
+    const after = JSON.parse(await fs.readFile(jsonPath, 'utf-8')) as MachiAzaApi;
+    assert.strictEqual(after.data.find((ma) => ma.machiaza_id === '0002001')?.rsdt, 1);
+    const sameName = after.data.find((ma) => ma.machiaza_id === '9000001');
+    assert(sameName);
+    assert.strictEqual(sameName.rsdt, undefined);
   });
 });

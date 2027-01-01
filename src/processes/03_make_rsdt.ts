@@ -33,7 +33,7 @@ function serializeApiDataTxt(apiData: RsdtApi): { headerIterations: number, head
   const outSections: Buffer[] = [];
   for ( const { machiAza, rsdts } of apiData ) {
     const lines: string[] = [
-      `住居表示,${machiAzaName(machiAza)}`,
+      `住居表示,${machiAza.machiaza_id},${machiAzaName(machiAza)}`,
       `blk_num,rsdt_num,rsdt_num2,lng,lat`,
     ];
     for (const rsdt of rsdts) {
@@ -50,7 +50,7 @@ function serializeApiDataTxt(apiData: RsdtApi): { headerIterations: number, head
     for (const [index, section] of outSections.entries()) {
       const ma = apiData[index].machiAza;
 
-      header += `${machiAzaName(ma)},${lastBytePos},${section.length}\n`;
+      header += `${ma.machiaza_id},${machiAzaName(ma)},${lastBytePos},${section.length}\n`;
       headerData.push({
         name: machiAzaName(ma),
         offset: lastBytePos,

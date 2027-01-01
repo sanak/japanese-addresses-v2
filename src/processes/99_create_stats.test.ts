@@ -13,7 +13,7 @@ import { setupFixtureCache } from '../test_helpers/fixture_cache.js';
 
 await test.describe('countRowsInRange', async () => {
   const section = [
-    '住居表示,白山一丁目',
+    '住居表示,0001001,白山一丁目',
     'blk_num,rsdt_num,rsdt_num2,lng,lat',
     '1,1,,139.75,35.71',
     '1,2,,,',
@@ -21,7 +21,7 @@ await test.describe('countRowsInRange', async () => {
     '',
   ].join('\n');
   const before = 'xxxx\n';
-  const after = '住居表示,白山二丁目\nblk_num,rsdt_num,rsdt_num2,lng,lat\n9,9,,139.0,35.0\n';
+  const after = '住居表示,0001002,白山二丁目\nblk_num,rsdt_num,rsdt_num2,lng,lat\n9,9,,139.0,35.0\n';
   const buf = Buffer.from(before + section + after, 'utf8');
   const start = Buffer.byteLength(before);
   const length = Buffer.byteLength(section);
@@ -31,7 +31,7 @@ await test.describe('countRowsInRange', async () => {
   });
 
   await test('it counts nothing for a section with only the two header lines', () => {
-    const only = Buffer.from('地番,葵町\nprc_num1,prc_num2,prc_num3,lng,lat\n', 'utf8');
+    const only = Buffer.from('地番,0001000,葵町\nprc_num1,prc_num2,prc_num3,lng,lat\n', 'utf8');
     assert.deepStrictEqual(countRowsInRange(only, 0, only.length), [0, 0]);
   });
 });
@@ -39,7 +39,7 @@ await test.describe('countRowsInRange', async () => {
 await test.describe('countRsdtRowsInRange', async () => {
   // rsdt_num(2 列目)が空の行は街区行
   const section = Buffer.from([
-    '住居表示,白山一丁目',
+    '住居表示,0001001,白山一丁目',
     'blk_num,rsdt_num,rsdt_num2,lng,lat',
     '1,,,139.7,35.7',
     '1,1,,139.7,35.7',

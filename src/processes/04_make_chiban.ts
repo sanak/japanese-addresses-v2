@@ -32,7 +32,7 @@ function serializeApiDataTxt(apiData: ChibanApi): { headerIterations: number, he
   const outSections: Buffer[] = [];
   for ( const { machiAza, chibans } of apiData ) {
     const lines: string[] = [
-      `地番,${machiAzaName(machiAza)}`,
+      `地番,${machiAza.machiaza_id},${machiAzaName(machiAza)}`,
       `prc_num1,prc_num2,prc_num3,lng,lat`,
     ];
     for (const chiban of chibans) {
@@ -49,7 +49,7 @@ function serializeApiDataTxt(apiData: ChibanApi): { headerIterations: number, he
     for (const [index, section] of outSections.entries()) {
       const ma = apiData[index].machiAza;
 
-      header += `${machiAzaName(ma)},${lastBytePos},${section.length}\n`;
+      header += `${ma.machiaza_id},${machiAzaName(ma)},${lastBytePos},${section.length}\n`;
       headerData.push({
         name: machiAzaName(ma),
         offset: lastBytePos,

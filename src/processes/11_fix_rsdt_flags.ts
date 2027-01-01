@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { cityName, MachiAzaApi, machiAzaName, PrefectureApi, prefectureName, SingleCity, SinglePrefecture } from '../data.js';
+import { cityName, MachiAzaApi, PrefectureApi, prefectureName, SingleCity, SinglePrefecture } from '../data.js';
 import { getRangesFromCSV } from './10_refresh_csv_ranges.js';
-import { correctRsdtFlagWithAmbiguity, countMachiAzaNames } from './11_rsdt_flags.js';
+import { correctRsdtFlag } from './11_rsdt_flags.js';
 import { runInWorkerPool } from '../lib/worker_pool.js';
 import { stdoutProgressOutput, TaskProgress } from '../lib/progress.js';
 
@@ -34,7 +34,7 @@ async function fixCity(pref: SinglePrefecture, city: SingleCity, apiDir: string)
   const cityPrefix = path.join(apiDir, 'ja', prefName, cName);
 
   const rsdtHeader = await getRangesFromCSV(`${cityPrefix}-住居表示.txt`);
-  const rsdtNames = new Set((rsdtHeader || []).map((h) => h.name));
+  const rsdtIds = new Set((rsdtHeader || []).map((h) => h.machiaza_id));
 
   let maData: MachiAzaApi;
   try {
@@ -46,16 +46,11 @@ async function fixCity(pref: SinglePrefecture, city: SingleCity, apiDir: string)
     throw e;
   }
 
-  const nameCounts = countMachiAzaNames(maData.data.map((ma) => machiAzaName(ma)));
-
   let setTo1 = 0;
   let removed = 0;
   let removedMixed = 0;
   for (const ma of maData.data) {
-    const name = machiAzaName(ma);
-    const hasRsdtData = rsdtNames.has(name);
-    const isAmbiguousName = (nameCounts.get(name) || 0) > 1;
-    const result = correctRsdtFlagWithAmbiguity(hasRsdtData, ma.rsdt, isAmbiguousName);
+    const result = correctRsdtFlag(rsdtIds.has(ma.machiaza_id), ma.rsdt);
     if (result.correction === 'set_1') {
       setTo1++;
     } else if (result.correction === 'remove') {

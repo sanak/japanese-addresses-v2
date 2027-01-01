@@ -22,7 +22,7 @@ const LF = 0x0a;
 const COMMA = 0x2c;
 
 // .txt の町字の区間 [start, start + length) のデータ行を、先頭から順に [行頭, 行末) で呼ぶ。
-// 区間の先頭 2 行(`住居表示,<町字名>` や `地番,<町字名>` と、列の見出し)と空行は飛ばす。
+// 区間の先頭 2 行(`住居表示,<町字ID>,<町字名>` や `地番,<町字ID>,<町字名>` と、列の見出し)と空行は飛ばす。
 function forEachDataLine(buf: Buffer, start: number, length: number, fn: (lineStart: number, lineEnd: number) => void): void {
   const end = Math.min(start + length, buf.length);
   let lineNo = 0;

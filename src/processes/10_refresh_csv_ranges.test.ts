@@ -9,27 +9,14 @@ import mainMachiAza from './02_make_machi_aza.js';
 import mainRsdt from './03_make_rsdt.js';
 import mainChiban from './04_make_chiban.js';
 
-import main, { indexMachiAzaByName } from './10_refresh_csv_ranges.js'
-import { cityName, MachiAzaApi, PrefectureApi, prefectureName, SingleMachiAza } from '../data.js';
+import main from './10_refresh_csv_ranges.js'
+import { cityName, MachiAzaApi, PrefectureApi, prefectureName } from '../data.js';
 import type { Manifest } from '../lib/manifest.js';
 import { computeSourceVersion } from '../lib/source_version.js';
 import { setupFixtureCache } from '../test_helpers/fixture_cache.js';
 import { readFileSync } from 'node:fs';
 
 const OUT = './out/api_wakayama_wakayama';
-
-await test.describe('indexMachiAzaByName', async () => {
-  // 今の 10 は町字を名前で find しており、同名なら最初の町字を使う
-  await test('it keeps the first machiAza for a duplicated name', () => {
-    const first = { machiaza_id: '0001001', oaza_cho: '葵町' } as SingleMachiAza;
-    const second = { machiaza_id: '0002001', oaza_cho: '葵町' } as SingleMachiAza;
-    const other = { machiaza_id: '0003001', oaza_cho: '西汀丁' } as SingleMachiAza;
-    const index = indexMachiAzaByName([first, second, other]);
-    assert.strictEqual(index.get('葵町'), first);
-    assert.strictEqual(index.get('西汀丁'), other);
-    assert.strictEqual(index.size, 2);
-  });
-});
 
 async function buildAll(out: string) {
   await fs.rm(out, { recursive: true, force: true });
@@ -118,5 +105,90 @@ await test.describe('with filter for 302015 (和歌山県和歌山市)', async (
     await main(['', '', OUT]);
     const after = await fs.readFile(file);
     assert(before.equals(after));
+  });
+});
+
+// 和歌山市の出力を書き換えて、同名の町字や、手順の一部だけをやり直した状態を作る
+await test.describe('町字IDでの対応付け (和歌山市の出力を書き換える)', async () => {
+  const BASE = './out/api_wakayama_wakayama_ids';
+  const jsonFile = `${BASE}/ja/和歌山県/和歌山市.json`;
+  const chibanFile = `${BASE}/ja/和歌山県/和歌山市-地番.txt`;
+  const rsdtFile = `${BASE}/ja/和歌山県/和歌山市-住居表示.txt`;
+  let originals: [string, Buffer][];
+
+  test.before(async () => {
+    setupFixtureCache('processes_10_refresh_csv_ranges');
+    process.env.SETTINGS_JSON = JSON.stringify({ lgCodes: ['302015'] });
+    await buildAll(BASE);
+    originals = await Promise.all([jsonFile, chibanFile, rsdtFile].map(async (f): Promise<[string, Buffer]> => [f, await fs.readFile(f)]));
+  });
+
+  test.beforeEach(async () => {
+    for (const [file, body] of originals) await fs.writeFile(file, body);
+  });
+
+  test.after(() => {
+    delete process.env.SETTINGS_JSON;
+  });
+
+  await test('同名の町字があっても元の町字IDに付き、データのある行が先頭になる。2 回実行しても同じ', async () => {
+    const api = await readJson<MachiAzaApi>(jsonFile);
+    const aoi = api.data[0];
+    assert.equal(aoi.oaza_cho, '葵町');
+    const ranges = structuredClone(aoi.csv_ranges);
+    api.data.unshift({ machiaza_id: '0000001', oaza_cho: '葵町' });
+    await fs.writeFile(jsonFile, JSON.stringify(api));
+
+    await main(['', '', BASE]);
+    const first = await fs.readFile(jsonFile);
+    const after = (JSON.parse(first.toString('utf8')) as MachiAzaApi).data;
+    assert.deepEqual(after.slice(0, 2).map((ma) => ma.machiaza_id), [aoi.machiaza_id, '0000001']);
+    assert.deepEqual(after[0].csv_ranges, ranges);
+    assert.equal(after[1].csv_ranges, undefined);
+
+    await main(['', '', BASE]);
+    assert((await fs.readFile(jsonFile)).equals(first), '2 回目で JSON が変わった');
+  });
+
+  await test('区切り違いの町字に位置を補い、2 回実行しても同じ', async () => {
+    const api = await readJson<MachiAzaApi>(jsonFile);
+    const aoi = api.data[0];
+    const point = aoi.point;
+    assert(point);
+    delete aoi.point;
+    api.data.push({ machiaza_id: '9000001', oaza_cho: '葵', koaza: '町', point });
+    await fs.writeFile(jsonFile, JSON.stringify(api));
+
+    await main(['', '', BASE]);
+    const first = await fs.readFile(jsonFile);
+    assert.deepEqual((JSON.parse(first.toString('utf8')) as MachiAzaApi).data[0].point, point);
+    await main(['', '', BASE]);
+    assert((await fs.readFile(jsonFile)).equals(first), '2 回目で JSON が変わった');
+  });
+
+  await test('同名の 2 町字にデータがあれば、警告して続ける', async (t) => {
+    const api = await readJson<MachiAzaApi>(jsonFile);
+    const [aoi, other] = api.data.filter((ma) => ma.csv_ranges);
+    other.oaza_cho = aoi.oaza_cho;
+    other.chome = aoi.chome;
+    other.koaza = aoi.koaza;
+    await fs.writeFile(jsonFile, JSON.stringify(api));
+    const warn = t.mock.method(console, 'warn', () => {});
+    await main(['', '', BASE]);
+    const lines = warn.mock.calls.map((c) => String(c.arguments[0]));
+    assert.deepEqual(lines, ['和歌山県和歌山市: 同名の町字の複数の行に地番か住居表示があります (葵町)']);
+  });
+
+  await test('.txt にある町字が JSON に無ければ、市区町村と町字IDを示してエラーにする', async () => {
+    const api = await readJson<MachiAzaApi>(jsonFile);
+    const [removed] = api.data.splice(0, 1);
+    await fs.writeFile(jsonFile, JSON.stringify(api));
+    await assert.rejects(main(['', '', BASE]), new RegExp(`和歌山市.*${removed.machiaza_id}.*run:02`, 's'));
+  });
+
+  await test('片方の .txt だけが旧形式のままなら、エラーにする', async () => {
+    const txt = await fs.readFile(rsdtFile, 'utf8');
+    await fs.writeFile(rsdtFile, txt.replace(/^\d{7},/gm, ''));
+    await assert.rejects(main(['', '', BASE]), /和歌山市-住居表示\.txt .*旧形式/s);
   });
 });
