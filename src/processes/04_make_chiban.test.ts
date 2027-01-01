@@ -63,7 +63,7 @@ await test.describe('with filter for 465054 (鹿児島県熊毛郡屋久島町)'
     for (const h of headers) {
       const firstLine = txt.subarray(h.offset, h.offset + h.length).toString('utf8').split('\n')[0];
       assert.match(h.machiaza_id, /^\d{7}$/);
-      assert.equal(firstLine, `${h.machiaza_id},地番,${h.name}`);
+      assert.equal(firstLine, `地番,${h.machiaza_id},${h.name}`);
     }
   });
 

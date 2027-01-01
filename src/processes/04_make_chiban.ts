@@ -32,7 +32,7 @@ function serializeApiDataTxt(apiData: ChibanApi): { headerIterations: number, he
   const outSections: Buffer[] = [];
   for ( const { machiAza, chibans } of apiData ) {
     const lines: string[] = [
-      `${machiAza.machiaza_id},地番,${machiAzaName(machiAza)}`,
+      `地番,${machiAza.machiaza_id},${machiAzaName(machiAza)}`,
       `prc_num1,prc_num2,prc_num3,lng,lat`,
     ];
     for (const chiban of chibans) {

@@ -65,7 +65,7 @@ await test.describe('getRangesFromCSV', async () => {
       rows.push(row(rows.length, 'b'.repeat(headerLength - length - row(0, '').length)));
       const header = rows.join('');
       assert.strictEqual(Buffer.byteLength(header), headerLength);
-      const file = await write('境界-地番.txt', `${header}=END=\n${' '.repeat(100)}0000000,地番,a\nprc_num1,prc_num2,prc_num3,lng,lat\n`);
+      const file = await write('境界-地番.txt', `${header}=END=\n${' '.repeat(100)}地番,0000000,a\nprc_num1,prc_num2,prc_num3,lng,lat\n`);
       const ranges = await getRangesFromCSV(file);
       assert.strictEqual(ranges?.length, rows.length, `見出しが ${headerLength} バイトのとき`);
     }

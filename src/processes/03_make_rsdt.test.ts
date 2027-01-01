@@ -10,7 +10,7 @@ import { setupFixtureCache } from '../test_helpers/fixture_cache.js';
 // -住居表示.txt のヘッダーより後のデータ行(町字の見出しと列の見出しを除く)
 function dataLines(txt: Buffer): string[] {
   const body = txt.subarray(txt.indexOf('=END=\n') + '=END=\n'.length).toString('utf8').trimStart();
-  return body.split('\n').filter((l) => l !== '' && !/^\d{7},住居表示,/.test(l) && !l.startsWith('blk_num,'));
+  return body.split('\n').filter((l) => l !== '' && !/^住居表示,\d{7},/.test(l) && !l.startsWith('blk_num,'));
 }
 
 // 住居行(rsdt_num = 2 列目が空でない行)の数と sha256。街区行を足す前の 03 で、同じフィクスチャから出した値
@@ -96,7 +96,7 @@ await test.describe('with filter for 131059 (東京都文京区) and 131024 (東
     for (const h of headers) {
       const firstLine = txt.subarray(h.offset, h.offset + h.length).toString('utf8').split('\n')[0];
       assert.match(h.machiaza_id, /^\d{7}$/);
-      assert.equal(firstLine, `${h.machiaza_id},住居表示,${h.name}`);
+      assert.equal(firstLine, `住居表示,${h.machiaza_id},${h.name}`);
     }
   });
 
@@ -127,7 +127,7 @@ await test.describe('with filter for 131059 (東京都文京区) and 131024 (東
   await test('住居が無く街区だけある町字にも区画ができ、街区行だけが入る', async () => {
     const lines = await sectionLines('./out/api_tokyo_bunkyo/ja/東京都/中央区-住居表示.txt', '浜離宮庭園');
     assert.equal(lines.length, 3);
-    assert.match(lines[0], /^\d{7},住居表示,浜離宮庭園$/);
+    assert.match(lines[0], /^住居表示,\d{7},浜離宮庭園$/);
     assert.equal(lines[1], 'blk_num,rsdt_num,rsdt_num2,lng,lat');
     assert.match(lines[2], /^1,,,139\.\d+,35\.\d+$/);
   });
